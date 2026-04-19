@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MedTrace — 可审计AI医学影像重建</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
+  :root {
+    --bg: #050a0e; --surface: #0a1520; --surface2: #0f1e2e;
+    --border: #1a3a5c; --accent: #00d4ff; --accent2: #00ff88;
+    --warn: #ff6b35; --text: #c8dce8; --text-dim: #4a6a7a;
+    --mono: 'IBM Plex Mono', monospace; --sans: 'IBM Plex Sans', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; min-height: 100vh; overflow-x: hidden; }
+  body::before { content: ''; position: fixed; inset: 0; background-image: linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px); background-size: 40px 40px; pointer-events: none; z-index: 0; }
+  .container { max-width: 1200px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+  header { padding: 28px 0 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+  .logo { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--accent); letter-spacing: 0.05em; }
+  .logo span { color: var(--text-dim); font-weight: 400; }
+  .status-bar { display: flex; gap: 20px; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent2); display: inline-block; margin-right: 6px; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .hero { padding: 48px 0 36px; border-bottom: 1px solid var(--border); }
+  .hero-label { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 16px; }
+  .hero h1 { font-size: 32px; font-weight: 300; line-height: 1.3; color: #fff; margin-bottom: 12px; }
+  .hero h1 strong { font-weight: 500; color: var(--accent); }
+  .hero p { font-size: 14px; color: var(--text-dim); max-width: 560px; line-height: 1.7; }
+  .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); margin: 32px 0; border: 1px solid var(--border); }
+  .panel { background: var(--surface); padding: 24px; }
+  .panel-title { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 20px; display: flex; align-items: center; gap: 8px; }
+  .panel-title::before { content: ''; width: 16px; height: 1px; background: var(--accent); }
+  .upload-zone { border: 1px dashed var(--border); border-radius: 4px; padding: 40px 20px; text-align: center; cursor: pointer; transition: all 0.2s; position: relative; }
+  .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: rgba(0,212,255,0.03); }
+  .upload-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .upload-icon { font-size: 28px; margin-bottom: 12px; opacity: 0.4; }
+  .upload-zone p { font-family: var(--mono); font-size: 12px; color: var(--text-dim); }
+  .upload-zone p strong { color: var(--accent); display: block; margin-bottom: 4px; font-size: 13px; }
+  #preview-img { width: 100%; border-radius: 4px; display: none; border: 1px solid var(--border); }
+  .model-info { margin-top: 20px; padding: 16px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; font-family: var(--mono); font-size: 11px; }
+  .model-info .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--border); }
+  .model-info .row:last-child { border-bottom: none; }
+  .model-info .key { color: var(--text-dim); }
+  .model-info .val { color: var(--accent2); }
+  .btn-run { width: 100%; margin-top: 20px; padding: 14px; background: transparent; border: 1px solid var(--accent); color: var(--accent); font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; cursor: pointer; transition: all 0.2s; text-transform: uppercase; }
+  .btn-run:hover:not(:disabled) { background: var(--accent); color: var(--bg); }
+  .btn-run:disabled { opacity: 0.3; cursor: not-allowed; }
+  .pipeline { display: flex; flex-direction: column; gap: 12px; }
+  .pipeline-step { display: flex; gap: 12px; align-items: flex-start; padding: 14px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; transition: all 0.3s; }
+  .pipeline-step.active { border-color: var(--accent); background: rgba(0,212,255,0.04); }
+  .pipeline-step.done { border-color: var(--accent2); }
+  .pipeline-step.done .step-status { color: var(--accent2); }
+  .pipeline-step.active .step-status { color: var(--accent); }
+  .pipeline-step.anomaly { border-color: var(--warn) !important; }
+  .step-num { font-family: var(--mono); font-size: 10px; color: var(--text-dim); min-width: 20px; padding-top: 2px; }
+  .step-body { flex: 1; }
+  .step-name { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text); margin-bottom: 4px; }
+  .step-desc { font-size: 11px; color: var(--text-dim); margin-bottom: 8px; }
+  .step-hash { font-family: var(--mono); font-size: 10px; color: var(--text-dim); word-break: break-all; background: var(--bg); padding: 6px 8px; border-radius: 2px; display: none; margin-top: 4px; }
+  .step-hash.visible { display: block; }
+  .step-hash .label { color: var(--accent2); margin-right: 6px; }
+  .step-status { font-family: var(--mono); font-size: 10px; color: var(--text-dim); padding-top: 2px; min-width: 16px; text-align: center; }
+  .progress-bar { height: 2px; background: var(--border); margin: 20px 0; overflow: hidden; display: none; }
+  .progress-bar.visible { display: block; }
+  .progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.5s ease; }
+  /* 质量指标 */
+  .metrics-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 1px; display: none; }
+  .metrics-section.visible { display: block; }
+  .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+  .metric-card { background: var(--surface2); border: 1px solid var(--border); padding: 16px; border-radius: 4px; text-align: center; }
+  .metric-val { font-family: var(--mono); font-size: 24px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
+  .metric-label { font-family: var(--mono); font-size: 10px; color: var(--text-dim); letter-spacing: 0.08em; }
+  .metric-card.good .metric-val { color: var(--accent2); }
+  .metric-card.warn .metric-val { color: var(--warn); }
+  /* 异常警告 */
+  .anomaly-box { margin-top: 16px; padding: 12px 16px; background: rgba(255,107,53,0.06); border: 1px solid var(--warn); border-radius: 4px; display: none; }
+  .anomaly-box.visible { display: block; }
+  .anomaly-title { font-family: var(--mono); font-size: 11px; color: var(--warn); margin-bottom: 8px; }
+  .anomaly-item { font-family: var(--mono); font-size: 10px; color: var(--warn); padding: 3px 0; opacity: 0.8; }
+  /* 推理参数 */
+  .params-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 1px; display: none; }
+  .params-section.visible { display: block; }
+  .params-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .params-col { background: var(--surface2); border: 1px solid var(--border); padding: 16px; border-radius: 4px; }
+  .params-col-title { font-family: var(--mono); font-size: 10px; color: var(--accent); margin-bottom: 12px; letter-spacing: 0.08em; }
+  .param-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 10px; }
+  .param-row:last-child { border-bottom: none; }
+  .param-key { color: var(--text-dim); }
+  .param-val { color: var(--accent2); word-break: break-all; max-width: 200px; text-align: right; }
+  .param-val.hash { color: var(--accent); font-size: 9px; }
+  /* 步骤统计 */
+  .stats-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 1px; display: none; }
+  .stats-section.visible { display: block; }
+  .stats-table { width: 100%; margin-top: 16px; border-collapse: collapse; font-family: var(--mono); font-size: 10px; }
+  .stats-table th { color: var(--text-dim); padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; font-weight: normal; letter-spacing: 0.05em; }
+  .stats-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--text); }
+  .stats-table tr:last-child td { border-bottom: none; }
+  .stats-table tr:hover td { background: var(--surface2); }
+  .stats-table .anomaly-row td { color: var(--warn); }
+  /* 结果图片 */
+  .result-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 1px; display: none; }
+  .result-section.visible { display: block; }
+  .image-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 16px; }
+  .img-cell { text-align: center; cursor: pointer; }
+  .img-cell img { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 4px; display: block; object-fit: cover; background: var(--surface2); transition: border-color 0.2s; }
+  .img-cell:hover img { border-color: var(--accent); }
+  .img-cell.selected img { border-color: var(--accent2); border-width: 2px; }
+  .img-label { font-family: var(--mono); font-size: 9px; color: var(--text-dim); margin-top: 6px; line-height: 1.4; }
+  .img-label span { color: var(--accent); display: block; }
+  .img-label .sub { color: var(--text-dim); font-size: 8px; }
+  .dl-btn { margin-top: 6px; width: 100%; padding: 4px 0; background: transparent; border: 1px solid var(--border); color: var(--text-dim); font-family: var(--mono); font-size: 9px; cursor: pointer; transition: all 0.2s; }
+  .dl-btn:hover { border-color: var(--accent2); color: var(--accent2); }
+  /* 链上存证 */
+  .chain-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 1px; display: none; }
+  .chain-section.visible { display: block; }
+  .chain-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .chain-field label { font-family: var(--mono); font-size: 10px; color: var(--text-dim); letter-spacing: 0.08em; text-transform: uppercase; display: block; margin-bottom: 6px; }
+  .chain-field input { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: var(--mono); font-size: 11px; padding: 10px 12px; outline: none; }
+  .chain-field input:focus { border-color: var(--accent); }
+  .btn-chain { padding: 12px 28px; background: var(--accent2); border: none; color: var(--bg); font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; cursor: pointer; text-transform: uppercase; transition: opacity 0.2s; margin-top: 16px; }
+  .btn-chain:hover { opacity: 0.85; }
+  .btn-chain:disabled { opacity: 0.3; cursor: not-allowed; }
+  .record-box { background: var(--surface2); border: 1px solid var(--border); padding: 16px; margin-top: 16px; border-radius: 4px; display: none; }
+  .record-box.visible { display: block; }
+  .record-row { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 11px; align-items: flex-start; }
+  .record-row:last-child { border-bottom: none; }
+  .record-key-label { color: var(--text-dim); min-width: 160px; font-size: 10px; }
+  .record-val { color: var(--accent2); word-break: break-all; font-size: 10px; }
+  .record-val.tx { color: var(--accent); text-decoration: underline; cursor: pointer; }
+  /* 验证区 */
+  .verify-section { background: var(--surface); border: 1px solid var(--border); padding: 24px; margin-bottom: 32px; }
+  .verify-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; }
+  .verify-left { display: flex; flex-direction: column; gap: 12px; }
+  .verify-field label { font-family: var(--mono); font-size: 10px; color: var(--text-dim); letter-spacing: 0.08em; text-transform: uppercase; display: block; margin-bottom: 6px; }
+  .verify-field input, .verify-field select { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: var(--mono); font-size: 11px; padding: 10px 12px; outline: none; }
+  .verify-field select option { background: var(--surface2); }
+  .verify-upload-zone { border: 1px dashed var(--border); border-radius: 4px; padding: 20px; text-align: center; cursor: pointer; position: relative; transition: all 0.2s; }
+  .verify-upload-zone:hover { border-color: var(--accent); }
+  .verify-upload-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .verify-upload-zone p { font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
+  .btn-verify { width: 100%; padding: 12px; background: transparent; border: 1px solid var(--text-dim); color: var(--text-dim); font-family: var(--mono); font-size: 11px; cursor: pointer; transition: all 0.2s; text-transform: uppercase; letter-spacing: 0.08em; }
+  .btn-verify:hover { border-color: var(--accent); color: var(--accent); }
+  .verify-right { display: flex; flex-direction: column; gap: 12px; }
+  .verify-preview { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; aspect-ratio: 1; background: var(--surface2); display: flex; align-items: center; justify-content: center; }
+  .verify-preview img { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .verify-result { padding: 16px; border-radius: 4px; font-family: var(--mono); font-size: 12px; display: none; }
+  .verify-result.visible { display: block; }
+  .verify-result.ok { background: rgba(0,255,136,0.06); border: 1px solid var(--accent2); color: var(--accent2); }
+  .verify-result.fail { background: rgba(255,107,53,0.06); border: 1px solid var(--warn); color: var(--warn); }
+  .hash-compare { margin-top: 10px; font-size: 10px; }
+  .hash-compare .hr { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+  .hash-compare .hl { min-width: 80px; opacity: 0.6; }
+  .hash-compare .hv { word-break: break-all; }
+  .log-area { background: var(--bg); border: 1px solid var(--border); padding: 16px; font-family: var(--mono); font-size: 11px; color: var(--text-dim); max-height: 140px; overflow-y: auto; margin-top: 12px; line-height: 1.8; }
+  .log-line { display: block; }
+  .log-line.info { color: var(--accent); }
+  .log-line.ok { color: var(--accent2); }
+  .log-line.warn { color: var(--warn); }
+  footer { border-top: 1px solid var(--border); padding: 20px 0; display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 10px; color: var(--text-dim); }
+  .footer-links { display: flex; gap: 20px; }
+  .footer-links a { color: var(--text-dim); text-decoration: none; }
+  .footer-links a:hover { color: var(--accent); }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .fade-in { animation: fadeIn 0.4s ease forwards; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="logo">MED<span>/</span>TRACE</div>
+    <div class="status-bar">
+      <span><span class="dot"></span>Conflux eSpace Testnet</span>
+      <span id="wallet-addr">未连接钱包</span>
+      <button onclick="connectWallet()" style="background:transparent;border:1px solid var(--border);color:var(--accent);font-family:var(--mono);font-size:10px;padding:4px 10px;cursor:pointer;">连接钱包</button>
+    </div>
+  </header>
+
+  <div class="hero">
+    <div class="hero-label">// AI Medical Image Reconstruction · On-Chain Audit Trail</div>
+    <h1>可审计的<strong>AI医学影像</strong>重建系统</h1>
+    <p>基于 FADFNet 的三步重建流水线，每步结果哈希上链存证，模型权重绑定，推理参数可复现，异常自动检测。</p>
+  </div>
+
+  <div class="main-grid">
+    <div class="panel">
+      <div class="panel-title">输入影像</div>
+      <div class="upload-zone" id="upload-zone" ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)">
+        <input type="file" accept="image/*" onchange="handleFileSelect(event)">
+        <div class="upload-icon">⊕</div>
+        <p><strong>上传 CT / PET 图像</strong>点击或拖拽文件到此处</p>
+      </div>
+      <img id="preview-img" alt="预览">
+      <div class="model-info">
+        <div class="row"><span class="key">MODEL</span><span class="val">FADFNet v1.0</span></div>
+        <div class="row"><span class="key">ARCH</span><span class="val">DTCWT + Dual-Branch</span></div>
+        <div class="row"><span class="key">MODALITY</span><span class="val">LDCT / LDPET</span></div>
+        <div class="row"><span class="key">BACKEND</span><span class="val" id="backend-status">检测中...</span></div>
+        <div class="row"><span class="key">WEIGHT_HASH</span><span class="val" id="weight-hash-display">—</span></div>
+        <div class="row"><span class="key">CHAIN</span><span class="val">Conflux eSpace Testnet</span></div>
+      </div>
+      <button class="btn-run" id="btn-run" onclick="runPipeline()" disabled>▶ 运行重建流水线</button>
+      <div class="log-area" id="log-area"><span class="log-line">// 等待输入影像...</span></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">重建流水线</div>
+      <div class="pipeline">
+        <div class="pipeline-step" id="step-0">
+          <div class="step-num">00</div>
+          <div class="step-body">
+            <div class="step-name">原始影像输入</div>
+            <div class="step-desc">低剂量 CT/PET，含噪点和伪影</div>
+            <div class="step-hash" id="hash-0"><span class="label">SHA-256</span><span id="hash-val-0">—</span></div>
+          </div>
+          <div class="step-status" id="status-0">WAIT</div>
+        </div>
+        <div class="pipeline-step" id="step-1">
+          <div class="step-num">01</div>
+          <div class="step-body">
+            <div class="step-name">WTDM 频域分解</div>
+            <div class="step-desc">DTCWT → 低频分量 + 高频分量</div>
+            <div class="step-hash" id="hash-1"><span class="label">低频 SHA-256</span><span id="hash-val-1">—</span></div>
+            <div class="step-hash" id="hash-1b"><span class="label">高频 SHA-256</span><span id="hash-val-1b">—</span></div>
+          </div>
+          <div class="step-status" id="status-1">WAIT</div>
+        </div>
+        <div class="pipeline-step" id="step-2">
+          <div class="step-num">02</div>
+          <div class="step-body">
+            <div class="step-name">双分支去噪 + CA-SCM</div>
+            <div class="step-desc">低频专家 + 高频专家并行处理</div>
+            <div class="step-hash" id="hash-2"><span class="label">低频 SHA-256</span><span id="hash-val-2">—</span></div>
+            <div class="step-hash" id="hash-2b"><span class="label">高频 SHA-256</span><span id="hash-val-2b">—</span></div>
+          </div>
+          <div class="step-status" id="status-2">WAIT</div>
+        </div>
+        <div class="pipeline-step" id="step-3">
+          <div class="step-num">03</div>
+          <div class="step-body">
+            <div class="step-name">FD-FPFM 频域融合</div>
+            <div class="step-desc">多尺度金字塔融合，输出重建图像</div>
+            <div class="step-hash" id="hash-3"><span class="label">SHA-256</span><span id="hash-val-3">—</span></div>
+          </div>
+          <div class="step-status" id="status-3">WAIT</div>
+        </div>
+      </div>
+      <div class="progress-bar" id="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- 质量指标 -->
+  <div class="metrics-section" id="metrics-section">
+    <div class="panel-title">重建质量指标</div>
+    <div class="metrics-grid">
+      <div class="metric-card" id="psnr-card">
+        <div class="metric-val" id="psnr-val">—</div>
+        <div class="metric-label">PSNR (dB)</div>
+      </div>
+      <div class="metric-card" id="ssim-card">
+        <div class="metric-val" id="ssim-val">—</div>
+        <div class="metric-label">SSIM</div>
+      </div>
+      <div class="metric-card" id="rmse-card">
+        <div class="metric-val" id="rmse-val">—</div>
+        <div class="metric-label">RMSE</div>
+      </div>
+    </div>
+    <div class="anomaly-box" id="anomaly-box">
+      <div class="anomaly-title">⚠ 异常检测</div>
+      <div id="anomaly-list"></div>
+    </div>
+  </div>
+
+  <!-- 推理参数 -->
+  <div class="params-section" id="params-section">
+    <div class="panel-title">推理参数存证</div>
+    <div class="params-grid">
+      <div class="params-col">
+        <div class="params-col-title">模型配置</div>
+        <div class="param-row"><span class="param-key">model</span><span class="param-val" id="p-model">—</span></div>
+        <div class="param-row"><span class="param-key">wave_level</span><span class="param-val" id="p-wave">—</span></div>
+        <div class="param-row"><span class="param-key">dim</span><span class="param-val" id="p-dim">—</span></div>
+        <div class="param-row"><span class="param-key">context</span><span class="param-val" id="p-ctx">—</span></div>
+        <div class="param-row"><span class="param-key">input_size</span><span class="param-val" id="p-size">—</span></div>
+        <div class="param-row"><span class="param-key">device</span><span class="param-val" id="p-device">—</span></div>
+      </div>
+      <div class="params-col">
+        <div class="params-col-title">存证哈希</div>
+        <div class="param-row"><span class="param-key">模型权重</span><span class="param-val hash" id="p-weight-hash">—</span></div>
+        <div class="param-row"><span class="param-key">推理参数</span><span class="param-val hash" id="p-params-hash">—</span></div>
+        <div class="param-row"><span class="param-key">审计记录 Key</span><span class="param-val hash" id="p-record-key">—</span></div>
+        <div class="param-row"><span class="param-key">推理时间</span><span class="param-val" id="p-timestamp">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 步骤统计 -->
+  <div class="stats-section" id="stats-section">
+    <div class="panel-title">各步骤输出统计</div>
+    <table class="stats-table">
+      <thead>
+        <tr>
+          <th>步骤</th>
+          <th>均值</th>
+          <th>标准差</th>
+          <th>最小值</th>
+          <th>最大值</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody id="stats-tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- 6格结果 -->
+  <div class="result-section" id="result-section">
+    <div class="panel-title">重建结果对比（FADFNet 真实推理）<span style="font-size:9px;color:var(--text-dim);margin-left:12px;">点击图片选择验证步骤</span></div>
+    <div class="image-grid">
+      <div class="img-cell" onclick="selectForVerify('original')" id="cell-original">
+        <img id="img-original" src="" alt="原始输入">
+        <div class="img-label">原始输入<span>低剂量含噪声</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('original')">⬇ 下载</button>
+      </div>
+      <div class="img-cell" onclick="selectForVerify('step1_low')" id="cell-step1_low">
+        <img id="img-step1-low" src="" alt="步骤1低频">
+        <div class="img-label">步骤1 · 低频<span>WTDM 结构分量</span><span class="sub">lf_coeff</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('step1_low')">⬇ 下载</button>
+      </div>
+      <div class="img-cell" onclick="selectForVerify('step1_high')" id="cell-step1_high">
+        <img id="img-step1-high" src="" alt="步骤1高频">
+        <div class="img-label">步骤1 · 高频<span>WTDM 纹理分量</span><span class="sub">hf_coeff</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('step1_high')">⬇ 下载</button>
+      </div>
+      <div class="img-cell" onclick="selectForVerify('step2_low')" id="cell-step2_low">
+        <img id="img-step2-low" src="" alt="步骤2低频">
+        <div class="img-label">步骤2 · 低频<span>低频专家输出</span><span class="sub">lf_out</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('step2_low')">⬇ 下载</button>
+      </div>
+      <div class="img-cell" onclick="selectForVerify('step2_high')" id="cell-step2_high">
+        <img id="img-step2-high" src="" alt="步骤2高频">
+        <div class="img-label">步骤2 · 高频<span>高频专家输出</span><span class="sub">hf_out</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('step2_high')">⬇ 下载</button>
+      </div>
+      <div class="img-cell" onclick="selectForVerify('step3_recon')" id="cell-step3_recon">
+        <img id="img-step3" src="" alt="最终重建">
+        <div class="img-label">最终重建<span>FD-FPFM 融合</span><span class="sub">recon</span></div>
+        <button class="dl-btn" onclick="event.stopPropagation();downloadStep('step3_recon')">⬇ 下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 链上存证 -->
+  <div class="chain-section" id="chain-section">
+    <div class="panel-title">链上存证</div>
+    <div class="chain-grid">
+      <div class="chain-field"><label>合约地址</label><input type="text" id="contract-addr" value="0x33B863FCca0E2d4716Bf35CFC8A6badE8E5d0d80"></div>
+      <div class="chain-field"><label>模型版本</label><input type="text" id="model-version" value="FADFNet-demo-v1.0" readonly></div>
+    </div>
+    <button class="btn-chain" id="btn-chain" onclick="submitToChain()" disabled>⬡ 提交存证上链</button>
+    <div class="record-box" id="record-box">
+      <div class="record-row"><span class="record-key-label">状态</span><span class="record-val ok" id="chain-status">—</span></div>
+      <div class="record-row"><span class="record-key-label">交易哈希</span><span class="record-val tx" id="chain-tx" onclick="openTx()">—</span></div>
+      <div class="record-row"><span class="record-key-label">链上记录 ID</span><span class="record-val" id="chain-record-id">—</span></div>
+      <div class="record-row"><span class="record-key-label">审计记录 Key</span><span class="record-val" id="chain-record-key">—</span></div>
+      <div class="record-row"><span class="record-key-label">模型权重哈希</span><span class="record-val" id="chain-weight-hash">—</span></div>
+      <div class="record-row"><span class="record-key-label">推理参数哈希</span><span class="record-val" id="chain-params-hash">—</span></div>
+      <div class="record-row"><span class="record-key-label">时间戳</span><span class="record-val" id="chain-timestamp">—</span></div>
+    </div>
+  </div>
+
+  <!-- 验证区 -->
+  <div class="verify-section">
+    <div class="panel-title">验证重建结果完整性</div>
+    <p style="font-size:12px;color:var(--text-dim);margin-top:8px;">上传任意步骤的重建结果图，验证其是否与存档一致。点击上方图片可自动选择步骤。</p>
+    <div class="verify-grid">
+      <div class="verify-left">
+        <div class="verify-field">
+          <label>审计记录 Key</label>
+          <input type="text" id="verify-record-key" placeholder="推理完成后自动填入">
+        </div>
+        <div class="verify-field">
+          <label>验证步骤</label>
+          <select id="verify-step">
+            <option value="original">原始输入图</option>
+            <option value="step1_low">步骤1 · 低频分量</option>
+            <option value="step1_high">步骤1 · 高频分量</option>
+            <option value="step2_low">步骤2 · 低频专家输出</option>
+            <option value="step2_high">步骤2 · 高频专家输出</option>
+            <option value="step3_recon">步骤3 · 最终重建结果</option>
+          </select>
+        </div>
+        <div class="verify-field">
+          <label>上传待验证图片</label>
+          <div class="verify-upload-zone">
+            <input type="file" accept="image/*" onchange="handleVerifyFile(event)">
+            <p id="verify-file-label">点击上传图片</p>
+          </div>
+        </div>
+        <button class="btn-verify" onclick="verifyRecord()">验证完整性</button>
+        <div class="verify-result" id="verify-result"></div>
+      </div>
+      <div class="verify-right">
+        <div class="verify-field"><label>待验证图片预览</label></div>
+        <div class="verify-preview">
+          <img id="verify-preview-img" src="" alt="预览">
+        </div>
+        <div id="verify-hash-info" style="display:none;">
+          <div style="font-family:var(--mono);font-size:10px;color:var(--text-dim);margin:8px 0;">哈希对比</div>
+          <div class="hash-compare">
+            <div class="hr"><span class="hl">上传图片</span><span class="hv" id="vh-uploaded">—</span></div>
+            <div class="hr"><span class="hl">存档哈希</span><span class="hv" id="vh-stored">—</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span>MedTrace · Conflux Global Hackfest 2026</span>
+    <div class="footer-links">
+      <a href="https://github.com/MUMON-2002/FADFNet" target="_blank">FADFNet</a>
+      <a href="https://evmtestnet.confluxscan.io/address/0x33B863FCca0E2d4716Bf35CFC8A6badE8E5d0d80" target="_blank">合约</a>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+const CONTRACT_ADDRESS = "0x33B863FCca0E2d4716Bf35CFC8A6badE8E5d0d80";
+const CONTRACT_ABI = [{"inputs":[{"internalType":"bytes32","name":"originalHash","type":"bytes32"},{"internalType":"bytes32","name":"step1Hash","type":"bytes32"},{"internalType":"bytes32","name":"step2Hash","type":"bytes32"},{"internalType":"bytes32","name":"step3Hash","type":"bytes32"},{"internalType":"string","name":"modelVersion","type":"string"}],"name":"createRecord","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"nonpayable","type":"function"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"recordId","type":"uint256"},{"indexed":true,"internalType":"address","name":"submitter","type":"address"},{"indexed":false,"internalType":"bytes32","name":"originalHash","type":"bytes32"},{"indexed":false,"internalType":"string","name":"modelVersion","type":"string"},{"indexed":false,"internalType":"uint256","name":"timestamp","type":"uint256"}],"name":"RecordCreated","type":"event"},{"inputs":[{"internalType":"uint256","name":"recordId","type":"uint256"}],"name":"getRecord","outputs":[{"components":[{"internalType":"address","name":"submitter","type":"address"},{"internalType":"bytes32","name":"originalHash","type":"bytes32"},{"internalType":"bytes32","name":"step1Hash","type":"bytes32"},{"internalType":"bytes32","name":"step2Hash","type":"bytes32"},{"internalType":"bytes32","name":"step3Hash","type":"bytes32"},{"internalType":"string","name":"modelVersion","type":"string"},{"internalType":"uint256","name":"timestamp","type":"uint256"}],"internalType":"struct MedRecon.ReconRecord","name":"","type":"tuple"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"recordCount","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"recordId","type":"uint256"},{"internalType":"uint8","name":"step","type":"uint8"},{"internalType":"bytes32","name":"hashToVerify","type":"bytes32"}],"name":"verifyHash","outputs":[{"internalType":"bool","name":"","type":"bool"}],"stateMutability":"view","type":"function"}];
+const CONFLUX_CHAIN_ID = 71;
+const CONFLUX_RPC = "https://evmtestnet.confluxrpc.com";
+const EXPLORER = "https://evmtestnet.confluxscan.io";
+const API = "http://127.0.0.1:5000";
+
+let currentFile = null;
+let hashes = {};
+let recordKey = '';
+let provider = null;
+let signer = null;
+let contract = null;
+let currentTxHash = '';
+let verifyFile = null;
+
+function log(msg, type = '') {
+  const area = document.getElementById('log-area');
+  const line = document.createElement('span');
+  line.className = `log-line ${type}`;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  area.appendChild(document.createElement('br'));
+  area.appendChild(line);
+  area.scrollTop = area.scrollHeight;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function checkBackend() {
+  try {
+    const res = await fetch(`${API}/health`);
+    const data = await res.json();
+    document.getElementById('backend-status').textContent = `在线 (${data.device})`;
+    document.getElementById('backend-status').style.color = 'var(--accent2)';
+    if (data.model_weight_hash) {
+      document.getElementById('weight-hash-display').textContent = data.model_weight_hash;
+    }
+  } catch {
+    document.getElementById('backend-status').textContent = '离线';
+    document.getElementById('backend-status').style.color = 'var(--warn)';
+  }
+}
+
+async function connectWallet() {
+  if (typeof window.ethereum === 'undefined') { log('未检测到 MetaMask', 'warn'); return; }
+  try {
+    await window.ethereum.request({ method: 'eth_requestAccounts' });
+    try {
+      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + CONFLUX_CHAIN_ID.toString(16) }] });
+    } catch (e) {
+      if (e.code === 4902) {
+        await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0x' + CONFLUX_CHAIN_ID.toString(16), chainName: 'Conflux eSpace Testnet', rpcUrls: [CONFLUX_RPC], nativeCurrency: { name: 'CFX', symbol: 'CFX', decimals: 18 }, blockExplorerUrls: [EXPLORER] }] });
+      }
+    }
+    provider = new ethers.BrowserProvider(window.ethereum);
+    signer = await provider.getSigner();
+    contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+    const addr = await signer.getAddress();
+    document.getElementById('wallet-addr').textContent = addr.substring(0,6) + '...' + addr.substring(38);
+    log(`钱包已连接: ${addr.substring(0,10)}...`, 'ok');
+    if (hashes.step3_recon) document.getElementById('btn-chain').disabled = false;
+  } catch (e) { log('连接失败: ' + e.message, 'warn'); }
+}
+
+function handleDragOver(e) { e.preventDefault(); document.getElementById('upload-zone').classList.add('dragover'); }
+function handleDragLeave(e) { document.getElementById('upload-zone').classList.remove('dragover'); }
+function handleDrop(e) { e.preventDefault(); document.getElementById('upload-zone').classList.remove('dragover'); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); }
+function handleFileSelect(e) { if (e.target.files[0]) loadFile(e.target.files[0]); }
+
+function loadFile(file) {
+  currentFile = file;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = document.getElementById('preview-img');
+    img.src = e.target.result;
+    img.style.display = 'block';
+    document.querySelector('.upload-zone').style.display = 'none';
+    document.getElementById('btn-run').disabled = false;
+    log(`已加载: ${file.name} (${(file.size/1024).toFixed(1)} KB)`, 'info');
+  };
+  reader.readAsDataURL(file);
+}
+
+function selectForVerify(step) {
+  document.querySelectorAll('.img-cell').forEach(c => c.classList.remove('selected'));
+  document.getElementById(`cell-${step}`).classList.add('selected');
+  document.getElementById('verify-step').value = step;
+  log(`已选择验证步骤: ${step}`, 'info');
+}
+
+async function runPipeline() {
+  if (!currentFile) return;
+  document.getElementById('btn-run').disabled = true;
+  document.getElementById('btn-run').textContent = '⟳ FADFNet 推理中...';
+  document.getElementById('progress-bar').classList.add('visible');
+  log('发送影像到 FADFNet 后端...', 'info');
+  setStepActive(0);
+  document.getElementById('progress-fill').style.width = '10%';
+
+  try {
+    setStepActive(1);
+    log('调用 FADFNet 推理 (GPU)...');
+    const formData = new FormData();
+    formData.append('image', currentFile);
+    const res = await fetch(`${API}/reconstruct`, { method: 'POST', body: formData });
+    if (!res.ok) { const err = await res.json(); throw new Error(err.error || '后端错误'); }
+    const data = await res.json();
+    hashes = data.hashes;
+    recordKey = data.record_key;
+
+    document.getElementById('progress-fill').style.width = '40%';
+    setStepDone(0, hashes.original);
+    log(`原图哈希: ${hashes.original.substring(0,16)}...`, 'ok');
+
+    document.getElementById('hash-val-1').textContent = hashes.step1_low;
+    document.getElementById('hash-1').classList.add('visible');
+    document.getElementById('hash-val-1b').textContent = hashes.step1_high;
+    document.getElementById('hash-1b').classList.add('visible');
+    setStepDone(1, hashes.step1_low);
+    log(`步骤1低频: ${hashes.step1_low.substring(0,16)}...`, 'ok');
+
+    await sleep(150);
+    document.getElementById('progress-fill').style.width = '70%';
+    setStepActive(2);
+    document.getElementById('hash-val-2').textContent = hashes.step2_low;
+    document.getElementById('hash-2').classList.add('visible');
+    document.getElementById('hash-val-2b').textContent = hashes.step2_high;
+    document.getElementById('hash-2b').classList.add('visible');
+    setStepDone(2, hashes.step2_low);
+    log(`步骤2低频: ${hashes.step2_low.substring(0,16)}...`, 'ok');
+
+    await sleep(150);
+    document.getElementById('progress-fill').style.width = '100%';
+    setStepActive(3);
+    setStepDone(3, hashes.step3_recon);
+    log(`步骤3重建: ${hashes.step3_recon.substring(0,16)}...`, 'ok');
+
+    // 质量指标
+    const qm = data.quality_metrics;
+    const psnr = qm.psnr;
+    document.getElementById('psnr-val').textContent = isFinite(psnr) ? psnr.toFixed(1) : '∞';
+    document.getElementById('ssim-val').textContent = qm.ssim.toFixed(4);
+    document.getElementById('rmse-val').textContent = qm.rmse.toFixed(4);
+    const psnrCard = document.getElementById('psnr-card');
+    psnrCard.className = 'metric-card ' + (psnr > 30 ? 'good' : psnr > 20 ? '' : 'warn');
+    const ssimCard = document.getElementById('ssim-card');
+    ssimCard.className = 'metric-card ' + (qm.ssim > 0.9 ? 'good' : qm.ssim > 0.7 ? '' : 'warn');
+    document.getElementById('metrics-section').classList.add('visible', 'fade-in');
+
+    // 异常检测
+    if (data.anomalies && data.anomalies.length > 0) {
+      const list = document.getElementById('anomaly-list');
+      list.innerHTML = data.anomalies.map(a => `<div class="anomaly-item">⚠ [${a.step}] ${a.msg}</div>`).join('');
+      document.getElementById('anomaly-box').classList.add('visible');
+      data.anomalies.forEach(a => {
+        const stepMap = { step1_low: 1, step1_high: 1, step2_low: 2, step2_high: 2, step3_recon: 3 };
+        const n = stepMap[a.step];
+        if (n) document.getElementById(`step-${n}`).classList.add('anomaly');
+      });
+      log(`检测到 ${data.anomalies.length} 个异常`, 'warn');
+    } else {
+      log('异常检测：无异常 ✓', 'ok');
+    }
+
+    // 推理参数
+    const p = data.infer_params;
+    document.getElementById('p-model').textContent = p.model;
+    document.getElementById('p-wave').textContent = p.wave_level;
+    document.getElementById('p-dim').textContent = p.dim;
+    document.getElementById('p-ctx').textContent = p.context ? 'True' : 'False';
+    document.getElementById('p-size').textContent = p.input_size + 'x' + p.input_size;
+    document.getElementById('p-device').textContent = p.device;
+    document.getElementById('p-weight-hash').textContent = hashes.model_weight_hash.substring(0,24) + '...';
+    document.getElementById('p-params-hash').textContent = hashes.infer_params_hash.substring(0,24) + '...';
+    document.getElementById('p-record-key').textContent = recordKey;
+    document.getElementById('p-timestamp').textContent = new Date().toLocaleString();
+    document.getElementById('params-section').classList.add('visible', 'fade-in');
+
+    // 步骤统计表格
+    const stats = data.step_stats;
+    const stepNames = {
+      input: '原始输入', step1_low: '步骤1低频', step1_high: '步骤1高频',
+      step2_low: '步骤2低频', step2_high: '步骤2高频', step3_recon: '步骤3重建'
+    };
+    const anomalySteps = new Set((data.anomalies || []).map(a => a.step));
+    const tbody = document.getElementById('stats-tbody');
+    tbody.innerHTML = Object.entries(stats).map(([key, s]) => {
+      const isAnomaly = anomalySteps.has(key);
+      return `<tr class="${isAnomaly ? 'anomaly-row' : ''}">
+        <td>${stepNames[key] || key}</td>
+        <td>${s.mean.toFixed(4)}</td>
+        <td>${s.std.toFixed(4)}</td>
+        <td>${s.min.toFixed(4)}</td>
+        <td>${s.max.toFixed(4)}</td>
+        <td>${isAnomaly ? '⚠ 异常' : '✓ 正常'}</td>
+      </tr>`;
+    }).join('');
+    document.getElementById('stats-section').classList.add('visible', 'fade-in');
+
+    // 图片
+    document.getElementById('img-original').src = 'data:image/png;base64,' + data.images.original;
+    document.getElementById('img-step1-low').src = 'data:image/png;base64,' + data.images.step1_low;
+    document.getElementById('img-step1-high').src = 'data:image/png;base64,' + data.images.step1_high;
+    document.getElementById('img-step2-low').src = 'data:image/png;base64,' + data.images.step2_low;
+    document.getElementById('img-step2-high').src = 'data:image/png;base64,' + data.images.step2_high;
+    document.getElementById('img-step3').src = 'data:image/png;base64,' + data.images.step3_recon;
+    document.getElementById('result-section').classList.add('visible', 'fade-in');
+    document.getElementById('chain-section').classList.add('visible', 'fade-in');
+
+    document.getElementById('verify-record-key').value = recordKey;
+    document.getElementById('btn-run').textContent = '✓ 重建完成';
+    log('推理完成 ✓', 'ok');
+    if (signer) document.getElementById('btn-chain').disabled = false;
+
+  } catch (e) {
+    log('推理失败: ' + e.message, 'warn');
+    document.getElementById('btn-run').disabled = false;
+    document.getElementById('btn-run').textContent = '▶ 运行重建流水线';
+  }
+}
+
+function setStepActive(n) {
+  document.getElementById(`step-${n}`).classList.add('active');
+  document.getElementById(`status-${n}`).textContent = '●';
+}
+
+function setStepDone(n, hash) {
+  const step = document.getElementById(`step-${n}`);
+  step.classList.remove('active');
+  step.classList.add('done');
+  document.getElementById(`status-${n}`).textContent = '✓';
+  document.getElementById(`hash-val-${n}`).textContent = hash || '—';
+  document.getElementById(`hash-${n}`).classList.add('visible');
+}
+
+function downloadStep(step) {
+  if (!recordKey) { log('请先运行推理', 'warn'); return; }
+  const a = document.createElement('a');
+  a.href = `${API}/download/${recordKey}/${step}`;
+  a.download = `${step}.png`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  log(`下载 ${step}.png`, 'info');
+}
+
+async function submitToChain() {
+  if (!contract) { log('请先连接钱包', 'warn'); return; }
+  document.getElementById('btn-chain').disabled = true;
+  document.getElementById('btn-chain').textContent = '⟳ 提交中...';
+  log('提交链上存证...', 'info');
+  try {
+    const toBytes32 = (hex) => '0x' + hex.padStart(64, '0');
+    const tx = await contract.createRecord(
+      toBytes32(hashes.original),
+      toBytes32(hashes.step1_low),
+      toBytes32(hashes.step2_low),
+      toBytes32(hashes.step3_recon),
+      document.getElementById('model-version').value
+    );
+    log(`交易已发送: ${tx.hash.substring(0,20)}...`);
+    const receipt = await tx.wait();
+    currentTxHash = tx.hash;
+    const event = receipt.logs.find(l => { try { return contract.interface.parseLog(l)?.name === 'RecordCreated'; } catch { return false; } });
+    const onChainId = event ? contract.interface.parseLog(event).args[0].toString() : '0';
+    document.getElementById('chain-status').textContent = `已确认 ✓ (区块 ${receipt.blockNumber})`;
+    document.getElementById('chain-tx').textContent = tx.hash.substring(0,20) + '...';
+    document.getElementById('chain-record-id').textContent = onChainId;
+    document.getElementById('chain-record-key').textContent = recordKey;
+    document.getElementById('chain-weight-hash').textContent = hashes.model_weight_hash.substring(0,24) + '...';
+    document.getElementById('chain-params-hash').textContent = hashes.infer_params_hash.substring(0,24) + '...';
+    document.getElementById('chain-timestamp').textContent = new Date().toISOString();
+    document.getElementById('record-box').classList.add('visible', 'fade-in');
+    document.getElementById('btn-chain').textContent = '✓ 已上链';
+    log(`存证成功！链上记录ID: ${onChainId}`, 'ok');
+  } catch (e) {
+    log('提交失败: ' + (e.reason || e.message), 'warn');
+    document.getElementById('btn-chain').disabled = false;
+    document.getElementById('btn-chain').textContent = '⬡ 提交存证上链';
+  }
+}
+
+function openTx() { if (currentTxHash) window.open(`${EXPLORER}/tx/${currentTxHash}`, '_blank'); }
+
+function handleVerifyFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  verifyFile = file;
+  document.getElementById('verify-file-label').textContent = file.name;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = document.getElementById('verify-preview-img');
+    img.src = ev.target.result;
+    img.style.display = 'block';
+  };
+  reader.readAsDataURL(file);
+}
+
+async function verifyRecord() {
+  const rk = document.getElementById('verify-record-key').value.trim();
+  const step = document.getElementById('verify-step').value;
+  const resultDiv = document.getElementById('verify-result');
+  if (!rk || !verifyFile) {
+    resultDiv.textContent = '请填写审计记录 Key 并上传待验证图片';
+    resultDiv.className = 'verify-result visible fail';
+    return;
+  }
+  log(`验证 [${step}]，Key: ${rk}...`, 'info');
+  try {
+    const formData = new FormData();
+    formData.append('image', verifyFile);
+    formData.append('step', step);
+    formData.append('record_key', rk);
+    const res = await fetch(`${API}/verify`, { method: 'POST', body: formData });
+    if (!res.ok) { const err = await res.json(); throw new Error(err.error); }
+    const data = await res.json();
+    document.getElementById('verify-hash-info').style.display = 'block';
+    document.getElementById('vh-uploaded').textContent = data.uploaded_hash;
+    document.getElementById('vh-stored').textContent = data.stored_hash;
+    if (data.match) {
+      resultDiv.innerHTML = `✓ 验证通过<br><small style="opacity:0.7">步骤 [${step}] 与存档完全一致，未被篡改</small>`;
+      resultDiv.className = 'verify-result visible ok';
+      log(`验证通过 ✓`, 'ok');
+    } else {
+      resultDiv.innerHTML = `✗ 验证失败<br><small style="opacity:0.7">哈希不匹配，重建结果可能已被替换或修改</small>`;
+      resultDiv.className = 'verify-result visible fail';
+      log(`验证失败：哈希不匹配`, 'warn');
+    }
+  } catch (e) {
+    resultDiv.textContent = '验证出错: ' + e.message;
+    resultDiv.className = 'verify-result visible fail';
+  }
+}
+
+checkBackend();
+setInterval(checkBackend, 10000);
+</script>
+</body>
+</html>
